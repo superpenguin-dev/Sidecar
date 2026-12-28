@@ -43,13 +43,13 @@ jobs:
       - name: Build APK
         id: primary
         continue-on-error: true
-        working-directory: /tmp/sidecar/Sidecar
+        working-directory: /tmp/sidecar
         run: gradle --no-daemon --stacktrace :app:assembleDebug
 
       # A clean retry can recover from transient dependency or daemon failures.
       - name: Retry APK build
         if: steps.primary.outcome == 'failure'
-        working-directory: /tmp/sidecar/Sidecar
+        working-directory: /tmp/sidecar
         run: gradle --no-daemon --refresh-dependencies --stacktrace :app:assembleDebug
 
       - name: Upload APK even if an earlier step failed
@@ -57,6 +57,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: Sidecar-debug-apk
-          path: /tmp/sidecar/Sidecar/app/build/outputs/apk/debug/app-debug.apk
+          path: /tmp/sidecar/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: warn
           retention-days: 30
