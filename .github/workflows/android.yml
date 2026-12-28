@@ -20,13 +20,12 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      # GitHub-hosted Ubuntu runners already include the Android SDK.
-      # Avoid the setup-android action that failed before the build could start.
       - name: Configure preinstalled Android SDK
         run: |
-          echo "ANDROID_HOME=${ANDROID_HOME:-/usr/local/lib/android/sdk}" >> "$GITHUB_ENV"
-          echo "${ANDROID_HOME:-/usr/local/lib/android/sdk}/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
-          echo "${ANDROID_HOME:-/usr/local/lib/android/sdk}/platform-tools" >> "$GITHUB_PATH"
+          SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "$SDK/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          echo "$SDK/platform-tools" >> "$GITHUB_PATH"
 
       - name: Install required Android packages
         run: |
@@ -38,25 +37,49 @@ jobs:
           cat Sidecar-source-part1.b64 Sidecar-source-part2.b64 | base64 --decode > /tmp/sidecar.zip
           unzip -t /tmp/sidecar.zip
           mkdir -p /tmp/sidecar
-          unzip -q /tmp/sidecar.zip -d /tmp/sidecar
+          unzip -q -o /tmp/sidecar.zip -d /tmp/sidecar
+          if [ -f /tmp/sidecar/Sidecar/settings.gradle.kts ]; then
+            echo "PROJECT_DIR=/tmp/sidecar/Sidecar" >> "$GITHUB_ENV"
+          elif [ -f /tmp/sidecar/settings.gradle.kts ]; then
+            echo "PROJECT_DIR=/tmp/sidecar" >> "$GITHUB_ENV"
+          else
+            echo "Could not find the Gradle project in the restored archive"
+            find /tmp/sidecar -maxdepth 4 -type f
+            exit 1
+          fi
 
       - name: Build APK
         id: primary
         continue-on-error: true
-        working-directory: /tmp/sidecar
-        run: gradle --no-daemon --stacktrace :app:assembleDebug
+        run: |
+          cd "$PROJECT_DIR"
+          gradle --no-daemon --console=plain --stacktrace :app:assembleDebug 2>&1 | tee /tmp/sidecar-build.log
+          test -f app/build/outputs/apk/debug/app-debug.apk
 
-      # A clean retry can recover from transient dependency or daemon failures.
       - name: Retry APK build
         if: steps.primary.outcome == 'failure'
-        working-directory: /tmp/sidecar
-        run: gradle --no-daemon --refresh-dependencies --stacktrace :app:assembleDebug
+        continue-on-error: true
+        run: |
+          cd "$PROJECT_DIR"
+          gradle --no-daemon --refresh-dependencies --console=plain --stacktrace :app:assembleDebug 2>&1 | tee /tmp/sidecar-retry.log
+          test -f app/build/outputs/apk/debug/app-debug.apk
 
       - name: Upload APK even if an earlier step failed
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: Sidecar-debug-apk
-          path: /tmp/sidecar/app/build/outputs/apk/debug/app-debug.apk
+          path: /tmp/sidecar/**/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: warn
           retention-days: 30
+
+      - name: Upload build diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Sidecar-build-diagnostics
+          path: |
+            /tmp/sidecar-build.log
+            /tmp/sidecar-retry.log
+          if-no-files-found: ignore
+          retention-days: 7
